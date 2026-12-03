@@ -128,6 +128,9 @@ async function enqueue(job) { lastLocal = Date.now(); job.id = job.id || uid(); 
 const isNet = e => !navigator.onLine || /fetch|network|load failed|timeout|abort|502|503|504|gateway/i.test(String(e?.message || e)) || e?.status === 0;
 const tlog = (quoi, detail) => { try { sb.from('journal').insert({ quoi, detail: { ...detail, tech: tech?.nom, v: 'tech' }, ua: navigator.userAgent.slice(0, 200) }).then(() => { }, () => { }); } catch (e) { } };
 let blocked = 0;
+/* Temps passé : calculé depuis l'arrivée sur place (arrondi au 1/4 d'heure), ajustable par le technicien */
+const fmtMin = m => { m = Math.max(0, Math.round(+m || 0)); const h = Math.floor(m / 60), r = m % 60; return h ? h + ' h' + (r ? ' ' + String(r).padStart(2, '0') : '') : r + ' min'; };
+const tempsAuto = i => { if (i.debut_at) { const m = (Date.now() - new Date(i.debut_at)) / 60000; if (m > 0 && m < 16 * 60) return Math.min(720, Math.max(15, Math.round(m / 15) * 15)); } return Math.max(15, Math.round((+i.duree || 1) * 4) * 15); };
 async function runJob(j) {
   if (j.kind === 'statut') { const { error } = await sb.rpc('tech_statut', { p_id: j.iid, p_statut: j.statut }); if (error && !/non autorisé|invalide/.test(error.message)) throw error; }
   if (j.kind === 'valider') {
@@ -135,6 +138,7 @@ async function runJob(j) {
     for (let k = 0; k < j.photos.length; k++) { const p = j.photos[k], path = `${j.iid}/${j.id}-${k + 1}.jpg`;
       const up = await sb.storage.from('retours').upload(path, p.blob, { contentType: 'image/jpeg', upsert: true }); if (up.error && !/exist|duplicate/i.test(up.error.message)) throw up.error; photos.push({ path, tag: p.tag || '' }); }
     const { error } = await sb.rpc('tech_valider', { p_id: j.iid, p_commentaire: j.commentaire, p_photos: photos }); if (error) throw error;
+    if (j.temps != null) { const t = await sb.rpc('tech_temps', { p_id: j.iid, p_min: j.temps }); if (t.error) tlog('temps_echec', { iid: j.iid, err: t.error.message }); }
   }
   if (j.kind === 'completer') {
     const photos = [];
@@ -272,6 +276,9 @@ async function fiche() {
       ${done && !(i.photos || []).length ? '<p style="color:var(--mute)">Aucune photo envoyée.</p>' : ''}
       <div class="thumbs">${d.photos.map((p, k) => `<figure><img src="${URL.createObjectURL(p.blob)}" alt="Photo ${k + 1}" data-lb>${done ? '' : `<button class="tg" data-tag="${k}">${p.tag || 'Avant / Après ?'}</button><button class="rm" data-rm="${k}" aria-label="Supprimer">×</button>`}</figure>`).join('')}</div></div>
     <div class="panel"><h3>${ic('pencil')} Commentaire${rep ? ' de la reprise' : ''}</h3>${rep && i.commentaire ? `<p style="color:var(--mute);white-space:pre-line;font-size:15px">Avant : ${E(i.commentaire)}</p>` : ''}${done ? `<p>${E(i.commentaire || '')}</p>` : `<div class="chips">${PHRASES.map(p => `<button data-ph="${E(p)}">+ ${E(p)}</button>`).join('')}</div><div class="cmt"><textarea id="cmt" placeholder="Ce qui a été fait, ce qui reste à prévoir…">${E(d.commentaire)}</textarea><button class="mic" id="mic">${ICON.mic}Dicter</button></div>`}</div>` : ''}
+    ${isJob && !done ? `<div class="panel tps"><h3>⏱ Temps passé${(i.techs || []).length > 1 ? ' <small>(par personne)</small>' : ''}</h3><div class="tpsr"><button type="button" data-tq="-15" aria-label="Moins 15 minutes">−</button><output id="tpsv">${fmtMin(d.temps != null ? d.temps : tempsAuto(i))}</output><button type="button" data-tq="15" aria-label="Plus 15 minutes">+</button></div>
+      <div class="chips tpsc">${[30, 60, 90, 120, 180, 240, 480].map(m => `<button type="button" data-tm="${m}">${m === 240 ? '½ journée' : m === 480 ? 'Journée' : fmtMin(m)}</button>`).join('')}</div>
+      <p class="tpsh" id="tpsh">${d.temps != null ? 'Temps choisi par vous' : i.debut_at ? 'Calculé depuis votre arrivée (' + new Date(i.debut_at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) + '). Ajustez si besoin.' : 'Estimé d’après le planning. Ajustez si besoin.'}</p></div>` : ''}
     ${isJob && i.statut === 'controle' ? `<div class="panel add"><h3>${ic('pencil')} Oublié quelque chose ?</h3><p style="color:var(--mute);margin:0 0 10px">Tant que le bureau n’a pas clôturé, vous pouvez encore ajouter des photos ou un commentaire.</p>
       <div class="pbtns"><label class="photo-btn">${ICON.cam}Prendre une photo<input type="file" accept="image/*" capture="environment" class="sr" id="cam2"></label><label class="photo-btn alt">${ic('image')}Mes photos<input type="file" accept="image/*" multiple class="sr" id="gal2"></label></div>
       <div class="thumbs">${(addx[i.id] || { photos: [] }).photos.map((p, k) => `<figure><img src="${URL.createObjectURL(p.blob)}" alt=""><button class="rm" data-rm2="${k}" aria-label="Supprimer">×</button></figure>`).join('')}</div>
@@ -333,12 +340,15 @@ async function fiche() {
   scr().querySelectorAll('[data-rm]').forEach(b => b.onclick = async () => { const k = +b.dataset.rm, p = d.photos.splice(k, 1)[0]; await saveDraft(); await fiche(); toast('Photo supprimée', async () => { d.photos.splice(k, 0, p); await saveDraft(); fiche(); }); });
   scr().querySelectorAll('[data-tag]').forEach(b => b.onclick = () => { const p = d.photos[+b.dataset.tag]; p.tag = p.tag === 'Avant' ? 'Après' : p.tag === 'Après' ? 'Pendant' : 'Avant'; b.textContent = p.tag; saveDraft(); });
   const ta = $('#cmt'); ta.oninput = () => { d.commentaire = ta.value; upd(); saveDraft(); };
+  const setT = m => { d.temps = Math.max(15, Math.min(1440, m)); $('#tpsv').textContent = fmtMin(d.temps); $('#tpsh').textContent = 'Temps choisi par vous'; scr().querySelectorAll('[data-tm]').forEach(b => b.classList.toggle('on', +b.dataset.tm === d.temps)); saveDraft(); };
+  scr().querySelectorAll('[data-tq]').forEach(b => b.onclick = () => setT((d.temps != null ? d.temps : tempsAuto(i)) + +b.dataset.tq));
+  scr().querySelectorAll('[data-tm]').forEach(b => b.onclick = () => setT(+b.dataset.tm));
   scr().querySelectorAll('[data-ph]').forEach(b => b.onclick = () => { const p = b.dataset.ph; ta.value = ta.value.trim() ? ta.value.replace(/\s*$/, '') + (/[.!?]$/.test(ta.value.trim()) ? ' ' : '. ') + p : p; ta.dispatchEvent(new Event('input')); });
   $('#mic').onclick = dictate;
   $('#ok').onclick = async () => {
     const miss = []; if (!d.photos.length) miss.push('au moins une photo'); if (!i.devis && d.commentaire.trim().length < 2) miss.push('un commentaire');
     if (miss.length) { const a = $('#alert'); a.classList.remove('show'); void a.offsetWidth; a.textContent = 'Ajoutez ' + miss.join(' et ') + ' pour valider.'; a.classList.add('show'); return; }
-    const job = { kind: 'valider', iid: i.id, commentaire: d.commentaire.trim(), photos: d.photos.map(p => ({ blob: p.blob, tag: p.tag })) };
+    const job = { kind: 'valider', iid: i.id, commentaire: d.commentaire.trim(), photos: d.photos.map(p => ({ blob: p.blob, tag: p.tag })), temps: d.temps != null ? d.temps : tempsAuto(i) };
     i.statut = 'controle'; i.note_lue = true; i.commentaire = job.commentaire; delete drafts[i.id]; DB.del('draft-' + i.id); openId = null;
     await enqueue(job); render();
     toast(online ? '✓ Envoyée au bureau' : '✓ Gardée sur l’appareil · partira au retour du réseau');
