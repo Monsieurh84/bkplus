@@ -535,17 +535,17 @@ async function equipe() {
 /* Planifier depuis le téléphone (bureau) */
 function quickNew(date, heure, ex) {
   const lb = $('#eqlb'), [h, m] = heure.split(':').map(Number), dm = ex && ex.heure ? h * 60 + m + Math.round((+ex.duree || 1) * 60) : Math.min(h + 1, 19) * 60 + m, fin2 = String(Math.floor(dm / 60)).padStart(2, '0') + ':' + String(dm % 60).padStart(2, '0'), v = k => E(ex && ex[k] || '');
-  lb.innerHTML = `<form class="eqcard eqf" id="qf"><button type="button" data-x aria-label="Fermer">×</button><h3>${ex ? 'Modifier' : 'Planifier'}</h3>
-    <label>Date<input type="date" name="date" value="${date}" required></label>
-    <div class="r2"><label>De<input type="time" name="h1" value="${heure}" step="60" required></label><label>À<input type="time" name="h2" value="${fin2}" step="60" required></label></div>
+  /* Formulaire compact : tout tient sur un écran de téléphone, type Intervention / Devis modifiable */
+  const dv = !!(ex && ex.devis);
+  lb.innerHTML = `<form class="eqcard eqf eqfc" id="qf"><div class="qhd"><h3>${ex ? 'Modifier' : 'Planifier'}</h3><div class="qtype" role="radiogroup" aria-label="Type"><label><input type="radio" name="kind" value="intervention" ${dv ? '' : 'checked'}><span>🔧 Intervention</span></label><label><input type="radio" name="kind" value="devis" ${dv ? 'checked' : ''}><span>📄 Devis</span></label></div><button type="button" data-x aria-label="Fermer">×</button></div>
+    <div class="r3"><label>Date<input type="date" name="date" value="${date}" required></label><label>De<input type="time" name="h1" value="${heure}" step="60" required></label><label>À<input type="time" name="h2" value="${fin2}" step="60" required></label></div>
     <div class="qwho">${team.map(t => `<label><input type="checkbox" name="t" value="${t.id}" ${ex && ex.techs.includes(t.id) ? 'checked' : ''}><i style="background:${t.couleur}"></i>${E(t.nom)}</label>`).join('')}</div>
     <div class="r2"><label>Client<input name="client" autocomplete="off" value="${v('client')}"></label><label>Occupant<input name="occupant" autocomplete="off" value="${v('occupant')}"></label></div>
-    <label>Téléphone<input name="tel" type="tel" value="${v('tel')}"></label>
+    <div class="r2"><label>Téléphone<input name="tel" type="tel" value="${v('tel')}"></label><label>Complément<input name="complement" value="${v('complement')}" placeholder="Bât., étage…"></label></div>
     <label>Adresse<input name="adresse" autocomplete="off" value="${v('adresse')}" placeholder="Tapez le début, puis choisissez"><div class="qac" hidden></div></label>
-    <label>Complément<input name="complement" value="${v('complement')}" placeholder="Résidence, bâtiment…"></label>
-    <div class="r2"><label>Code postal<input name="cp" inputmode="numeric" maxlength="5" value="${v('cp')}"></label><label>Ville<input name="ville" value="${v('ville')}"></label></div>
-    <label>Travaux à effectuer<textarea name="travaux">${v('travaux')}</textarea></label>
-    <button class="primary-step" type="submit" id="qsv">${ex ? 'Enregistrer' : 'Planifier'}</button><button type="button" class="eqback" data-x>Annuler</button></form>`;
+    <div class="r2 rcp"><label>CP<input name="cp" inputmode="numeric" maxlength="5" value="${v('cp')}"></label><label>Ville<input name="ville" value="${v('ville')}"></label></div>
+    <label>Travaux à effectuer<textarea name="travaux" rows="2">${v('travaux')}</textarea></label>
+    <div class="qbtn"><button type="button" class="eqback" data-x>Annuler</button><button class="primary-step" type="submit" id="qsv">${ex ? 'Enregistrer' : 'Planifier'}</button></div></form>`;
   lb.classList.add('on'); lb.scrollTop = 0; pullClose(lb);
   lb.querySelectorAll('input:not([type=checkbox]):not([type=date]):not([type=time]),textarea').forEach(x => x.setAttribute('autocomplete', 'bk-' + x.name)); $('#qf').setAttribute('autocomplete', 'off');
   const f = $('#qf'), box = f.querySelector('.qac'); let tm, seq = 0;
@@ -558,13 +558,13 @@ function quickNew(date, heure, ex) {
   f.onsubmit = async e => { e.preventDefault(); const fd = new FormData(f), ts = fd.getAll('t'); if (!ts.length) return toast('Choisissez au moins une personne');
     const mm = t => { const [a, b] = t.split(':').map(Number); return a * 60 + b; }, d1 = mm(fd.get('h1')), d2 = mm(fd.get('h2')); if (d2 <= d1) return toast('L’heure de fin doit être après le début');
     const btn = $('#qsv'); btn.disabled = true; btn.textContent = 'Enregistrement…';
-    if (ex) { const up = { date: fd.get('date'), heure: ex.epingle ? null : fd.get('h1'), duree: ex.epingle ? 0 : Math.round((d2 - d1) / 60 * 10000) / 10000, client: fd.get('client'), occupant: fd.get('occupant'), tel: fd.get('tel'), adresse: fd.get('adresse'), complement: fd.get('complement') || null, cp: fd.get('cp'), ville: fd.get('ville'), travaux: fd.get('travaux'), updated_by: me.id };
+    if (ex) { const up = { date: fd.get('date'), heure: ex.epingle ? null : fd.get('h1'), duree: ex.epingle ? 0 : Math.round((d2 - d1) / 60 * 10000) / 10000, client: fd.get('client'), occupant: fd.get('occupant'), tel: fd.get('tel'), adresse: fd.get('adresse'), complement: fd.get('complement') || null, cp: fd.get('cp'), ville: fd.get('ville'), travaux: fd.get('travaux'), devis: fd.get('kind') === 'devis', updated_by: me.id };
       const r = await sb.from('interventions').update(up).eq('id', ex.id); if (r.error) { btn.disabled = false; btn.textContent = 'Enregistrer'; return toast('Erreur : ' + r.error.message); }
       const plus = ts.filter(t => !ex.techs.includes(t)), moins = ex.techs.filter(t => !ts.includes(t));
       if (plus.length) await sb.from('intervention_techs').insert(plus.map(t => ({ intervention_id: ex.id, tech_id: t })));
       for (const t of moins) await sb.from('intervention_techs').delete().match({ intervention_id: ex.id, tech_id: t });
       lb.classList.remove('on'); eqData = null; moData = null; equipe(); return toast('Intervention enregistrée'); }
-    const row = { type: 'intervention', date: fd.get('date'), heure: fd.get('h1'), duree: Math.round((d2 - d1) / 60 * 10000) / 10000, epingle: false, statut: 'planifiee', client: fd.get('client'), occupant: fd.get('occupant'), tel: fd.get('tel'), adresse: fd.get('adresse'), complement: fd.get('complement') || null, cp: fd.get('cp'), ville: fd.get('ville'), travaux: fd.get('travaux'), materiel: [], recurrent: false, created_by: me.id, updated_by: me.id };
+    const row = { type: 'intervention', date: fd.get('date'), heure: fd.get('h1'), duree: Math.round((d2 - d1) / 60 * 10000) / 10000, epingle: false, statut: 'planifiee', client: fd.get('client'), occupant: fd.get('occupant'), tel: fd.get('tel'), adresse: fd.get('adresse'), complement: fd.get('complement') || null, cp: fd.get('cp'), ville: fd.get('ville'), travaux: fd.get('travaux'), devis: fd.get('kind') === 'devis', materiel: [], recurrent: false, created_by: me.id, updated_by: me.id };
     const r = await sb.from('interventions').insert(row).select('id').single();
     if (r.error) { btn.disabled = false; btn.textContent = 'Planifier'; return toast('Erreur : ' + r.error.message); }
     const r2 = await sb.from('intervention_techs').insert(ts.map(t => ({ intervention_id: r.data.id, tech_id: t })));
@@ -614,7 +614,7 @@ function pullClose(lb) { if (lb.dataset.pull) return; lb.dataset.pull = 1; let y
   lb.addEventListener('touchmove', e => { if (y0 === null) return; dy = e.touches[0].clientY - y0; if (dy <= 0) { card.style.transform = ''; return; } if (e.cancelable) e.preventDefault(); card.style.transition = 'none'; card.style.transform = `translateY(${dy * .8}px)`; }, { passive: false });
   lb.addEventListener('touchend', () => { if (y0 === null || !card) return; y0 = null; card.style.transition = ''; if (dy > 120) { card.style.transform = 'translateY(100vh)'; setTimeout(() => { lb.classList.remove('on'); card.style.transform = ''; }, 180); } else card.style.transform = ''; }); }
 function eqCard(i, lb) {
-  lb.innerHTML = `<div class="eqcard"><button data-x aria-label="Fermer">×</button>${['controle', 'attente', 'reprendre', 'cloturee'].includes(i.statut) ? `<span class="st ${i.statut}" style="display:inline-block;font-size:13px;padding:4px 10px;margin-bottom:6px">${{ controle: 'À contrôler', attente: 'En attente', reprendre: 'À reprendre', cloturee: 'Clôturée' }[i.statut]}</span><br>` : ''}<small>${lbl(i.date)}${i.epingle || !i.heure ? ' · dans la journée' : ' · ' + hh(i.heure) + ' – ' + fin(i.heure, i.duree)}</small>
+  lb.innerHTML = `<div class="eqcard"><button data-x aria-label="Fermer">×</button><span class="qkind ${i.devis ? 'dv' : ''}">${i.devis ? '📄 Devis' : '🔧 Intervention'}</span>${['controle', 'attente', 'reprendre', 'cloturee'].includes(i.statut) ? `<span class="st ${i.statut}" style="display:inline-block;font-size:13px;padding:4px 10px;margin-bottom:6px">${{ controle: 'À contrôler', attente: 'En attente', reprendre: 'À reprendre', cloturee: 'Clôturée' }[i.statut]}</span><br>` : ''}<small>${lbl(i.date)}${i.epingle || !i.heure ? ' · dans la journée' : ' · ' + hh(i.heure) + ' – ' + fin(i.heure, i.duree)}</small>
     <h3>${E([i.client, i.occupant].filter(Boolean).join(' · ') || i.travaux || 'Intervention')}</h3>${i.adresse || i.ville ? `<div class="eqmap">${ICON.route}<span>${E([[i.adresse, i.complement].filter(Boolean).join(', '), [i.cp, i.ville].filter(Boolean).join(' ')].filter(Boolean).join(' · '))}</span></div><div class="navs3">${['waze', 'plans', 'google'].map(k => `<a data-nv="${k}" href="${navUrl(k, i)}" target="_blank" rel="noopener"><i style="background:${NAV[k].c}">${NAV[k].e}</i>${{ waze: 'Waze', plans: 'Plans', google: 'Google' }[k]}</a>`).join('')}</div>` : ''}
     ${i.travaux ? fmtTrav(i.travaux) : ''}<div class="eqw">${i.techs.map(t => `<span><i style="background:${T(t).couleur}"></i>${E(T(t).nom)}</span>`).join('')}</div>
     ${telLink(i.tel)}
